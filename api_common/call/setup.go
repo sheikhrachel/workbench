@@ -10,8 +10,7 @@ type Call struct {
 	Region string
 }
 
-// New returns a new Call pointer, and initialises the statsd client for Datadog metrics on port 8125
+// New returns the environment and region used by the service.
 func New(appEnv, appRegion string) Call {
-	cc := Call{Env: appEnv, Region: appRegion}
-	return cc
+	return Call{Env: appEnv, Region: appRegion}
 }

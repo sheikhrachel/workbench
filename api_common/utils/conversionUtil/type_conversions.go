@@ -62,7 +62,7 @@ ex.
 */
 func convertNoDecimal(txt string, distance int) (converted string) {
 	converted = txt
-	for i := 0; i < distance; i++ {
+	for range distance {
 		converted += "0"
 	}
 	return converted

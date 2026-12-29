@@ -1,5 +1,5 @@
 [build]
-cmd = "go build -o /bin/main main.go"
+cmd = "go build -o /bin/main ."
 bin = "/bin/main"
-include_ext = ["go"]
-exclude_dir = ["swaggerui"]
+include_ext = ["go", "html", "css", "js", "json", "png", "map"]
+exclude_dir = [".git", "bin"]

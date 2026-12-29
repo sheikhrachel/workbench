@@ -11,7 +11,7 @@ import (
 func RecoverGoroutine(cc call.Call, wg *sync.WaitGroup) {
 	defer wg.Done()
 	if r := recover(); r != nil {
-		for i := 0; i < 10; i++ {
+		for i := range 10 {
 			pc, file, line, ok := runtime.Caller(i)
 			if !ok {
 				break

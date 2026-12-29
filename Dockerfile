@@ -1,34 +1,12 @@
-# First "layer" of the image, only used to build
-FROM public.ecr.aws/docker/library/golang:1.22 as builder
-
-# Create a build dir and copy all the things
-RUN mkdir /build
-COPY . /build
-
-# Set the Current Working Directory inside the container
+FROM public.ecr.aws/docker/library/golang:1.27 AS builder
 WORKDIR /build
-
-ENV GIN_MODE=release
-
-# Download all dependencies. Dependencies will be cached if the go.mod and go.sum files are not changed
+COPY go.mod go.sum ./
 RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 go build -trimpath -o /workbench .
 
-# Build the Go app
-RUN GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o main .
-
-# Use a really lightweight base environment layer for running
 FROM gcr.io/distroless/base:debug
-
-# Copy everything we need to run the service into the dir "app" of the container
-COPY --from=builder /build/main /app/
-# COPY --from=builder /build/swaggerui /app/swaggerui
-
-# Expose port 8080 and 8125 to the outside world
-# router
-EXPOSE 8080
-# datadog agent
-EXPOSE 8125
-
-# Command to run the executable
+COPY --from=builder /workbench /app/workbench
 WORKDIR /app
-ENTRYPOINT ["./main"]
+EXPOSE 8080 8125
+ENTRYPOINT ["/app/workbench"]

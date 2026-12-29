@@ -1,14 +1,8 @@
-FROM public.ecr.aws/docker/library/golang:1.22 as builder
-
+FROM public.ecr.aws/docker/library/golang:1.27
 WORKDIR /app
+RUN go install github.com/air-verse/air@latest
+COPY go.mod go.sum ./
+RUN go mod download
 COPY . .
-
-# Auto restart
-RUN go install github.com/cosmtrek/air@latest
-
-# This is your actual go file
-RUN go build -o /bin/main main.go
-
 EXPOSE 8080
-
-ENTRYPOINT air -c .air.toml
+ENTRYPOINT ["air", "-c", ".air.toml"]
