@@ -1,14 +1,12 @@
 package handlers
 
 import (
-	"github.com/gin-gonic/gin"
-	timeout "github.com/s-wijaya/gin-timeout"
+	"io"
+	"net/http"
 )
 
-// HealthCheck is used by our deployment validation step to measure application health
-// Path - /health
-func (h *Handler) HealthCheck(c *gin.Context) {
-	timeout.APIWrapper(c, func(c *gin.Context) (int, interface{}) {
-		return StatusOK, "health"
-	})
+// HealthCheck responds to deployment probes with a JSON string.
+func (h *Handler) HealthCheck(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	io.WriteString(w, `"health"`)
 }

@@ -21,59 +21,79 @@ Copyright 2023-2025 Rachel Sheikh
 	SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 */
 import (
-	"encoding/json"
+	"cmp"
+	"context"
+	"embed"
+	"io/fs"
+	"log/slog"
+	"net/http"
 	"os"
-	"runtime"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"github.com/sheikhrachel/workbench/api_common/call"
 	"github.com/sheikhrachel/workbench/api_common/router"
-	"github.com/sheikhrachel/workbench/api_common/utils/errutil"
-	"github.com/sheikhrachel/workbench/api_common/utils/httpUtil"
 	"github.com/sheikhrachel/workbench/handlers"
 )
 
+//go:embed swaggerui
+var swaggerUI embed.FS
+
 func main() {
-	// set the cpu cores config
-	runtime.GOMAXPROCS(runtime.NumCPU())
-	// setting up the router
-	r := router.CreateRouterWithMiddleware()
-	cc := router.InitCall()
-	// setting up the routes
-	// - this will set up the routes from
-	//   the handlers package, within handlers/routes.go
-	handlers.SetRoutes(r, cc)
-	// setting up swagger
-	r.Static("/swagger", "./swaggerui")
-
-	cc.InfoF("The weather in Seattle, WA is %+v°F", getWeather(cc).Current.TempF)
-
-	// starting the router
-	// - this will start accepting results on port 8080
-	router.StartRouter(r, cc)
+	if err := run(); err != nil {
+		slog.Error("workbench stopped", "error", err)
+		os.Exit(1)
+	}
 }
 
-const weatherURL = "http://api.weatherapi.com/v1"
+func run() error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
-// getWeather returns the weather for Seattle, WA using the Weather API
-func getWeather(cc call.Call) (weather WeatherAPIResponse) {
-	apiKey := os.Getenv("WEATHER_API_KEY")
-	if apiKey == "" {
-		return WeatherAPIResponse{}
+	cc := call.New(cmp.Or(os.Getenv("ENV"), "local"), cmp.Or(os.Getenv("REGION"), "us-west-2"))
+	server := &http.Server{
+		Addr:              ":8080",
+		Handler:           newHandler(handlers.New(cc)),
+		ReadHeaderTimeout: 5 * time.Second,
+		WriteTimeout:      10 * time.Second,
+		IdleTimeout:       time.Minute,
 	}
-	body, err := httpUtil.GetRespBody(cc, apiKey, weatherURL+"/current.json?key="+apiKey+"&q=Seattle", nil)
-	if errutil.HandleError(cc, err) {
-		return WeatherAPIResponse{}
+
+	if key := os.Getenv("WEATHER_API_KEY"); key != "" {
+		temp, err := getWeather(ctx, http.DefaultClient, key)
+		if err != nil {
+			slog.Warn("Seattle weather unavailable", "error", err)
+		} else {
+			slog.Info("Seattle weather", "temp_f", temp)
+		}
 	}
-	if err = json.Unmarshal(body, &weather); errutil.HandleError(cc, err) {
-		return WeatherAPIResponse{}
+
+	errCh := make(chan error, 1)
+	go func() {
+		slog.Info("starting workbench", "addr", server.Addr, "env", cc.Env)
+		errCh <- server.ListenAndServe()
+	}()
+
+	select {
+	case err := <-errCh:
+		return err
+	case <-ctx.Done():
+		stop()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		return server.Shutdown(shutdownCtx)
 	}
-	return weather
 }
 
-type WeatherAPIResponse struct {
-	Current WeatherAPIResponseCurrent `json:"current"`
-}
-
-type WeatherAPIResponseCurrent struct {
-	TempF float64 `json:"temp_f"`
+func newHandler(h *handlers.Handler) http.Handler {
+	mux := http.NewServeMux()
+	h.RegisterRoutes(mux)
+	assets, err := fs.Sub(swaggerUI, "swaggerui")
+	if err != nil {
+		panic(err)
+	}
+	mux.Handle("GET /swagger", http.RedirectHandler("/swagger/", http.StatusMovedPermanently))
+	mux.Handle("GET /swagger/", http.StripPrefix("/swagger", http.FileServerFS(assets)))
+	return router.WithMiddleware(mux)
 }

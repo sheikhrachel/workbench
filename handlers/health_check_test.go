@@ -4,39 +4,40 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-
-	"github.com/gin-gonic/gin"
-	"github.com/smarty/assertions/should"
-
-	"github.com/sheikhrachel/workbench/api_common/utils/testutil"
 )
 
-type MockHandler struct {
-	Handler
-}
+func TestRoutes(t *testing.T) {
+	mux := http.NewServeMux()
+	new(Handler).RegisterRoutes(mux)
 
-func TestHealthCheck(t *testing.T) {
-	handler := &MockHandler{}
-	gin.SetMode(gin.TestMode)
-	testCases := []struct {
-		name, path, expectedBody string
-		expectedStatus           int
+	for _, tc := range []struct {
+		method, path string
+		status       int
 	}{
-		{"health check", "/health", "\"health\"", http.StatusOK},
-		{"root check", "/", "\"health\"", http.StatusOK},
-	}
-	for _, tc := range testCases {
-		tc := tc
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			router := gin.Default()
-			router.GET(tc.path, handler.HealthCheck)
-			req, err := http.NewRequest(http.MethodGet, tc.path, nil)
-			testutil.So(t, err, should.BeNil)
+		{http.MethodGet, "/", http.StatusOK},
+		{http.MethodGet, "/health", http.StatusOK},
+		{http.MethodGet, "/health/", http.StatusMovedPermanently},
+		{http.MethodGet, "/debug/vars/", http.StatusMovedPermanently},
+		{http.MethodGet, "/unknown", http.StatusNotFound},
+		{http.MethodGet, "/health/extra", http.StatusNotFound},
+		{http.MethodPost, "/health", http.StatusMethodNotAllowed},
+		{http.MethodPost, "/", http.StatusMethodNotAllowed},
+		{http.MethodPost, "/debug/vars", http.StatusMethodNotAllowed},
+	} {
+		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
 			w := httptest.NewRecorder()
-			router.ServeHTTP(w, req)
-			testutil.So(t, w.Code, should.Equal, tc.expectedStatus)
-			testutil.So(t, w.Body.String(), should.Equal, tc.expectedBody)
+			mux.ServeHTTP(w, httptest.NewRequest(tc.method, tc.path, nil))
+			if w.Code != tc.status {
+				t.Fatalf("status = %d, want %d", w.Code, tc.status)
+			}
+			if tc.status == http.StatusOK {
+				if got := w.Header().Get("Content-Type"); got != "application/json; charset=utf-8" {
+					t.Errorf("Content-Type = %q", got)
+				}
+				if got := w.Body.String(); got != `"health"` {
+					t.Errorf("body = %q, want JSON string \"health\"", got)
+				}
+			}
 		})
 	}
 }

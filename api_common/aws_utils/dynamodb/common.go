@@ -12,7 +12,11 @@ var (
 	MaxBatchWriteSize = 25
 )
 
-func TableExists(tableName *string, client Client) bool {
+type tableDescriber interface {
+	DescribeTable(*dynamodb.DescribeTableInput) (*dynamodb.DescribeTableOutput, error)
+}
+
+func TableExists(tableName *string, client tableDescriber) bool {
 	describeTableInput := &dynamodb.DescribeTableInput{
 		TableName: tableName,
 	}

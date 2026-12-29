@@ -1,41 +1,57 @@
 # Workbench
 
-## Description
+Workbench is a small Go HTTP server for trying out handlers and service integrations.
+It uses the standard library’s `net/http` server and method-aware `http.ServeMux`.
 
-This is my lil Go http server workbench.
+## Run locally
 
-It includes a lot of scaffolding for http servers that I've built up over the years including:
+With Go 1.25 or newer, run the server from the repository root.
 
-- api_common: a general purpose package with all of my util code for http routers, aws, caching, etc.
-- swaggerui: a simple swagger ui page that can simplify documentation
-- docker & air configs for deploying locally and enabling hot reloading
-- a Makefile with a bunch of useful commands for local tinkering
-- go-tuned pre-commit hooks for linting
+```sh
+go run .
+```
 
-## Repo Structure
+In a second terminal, check the response.
 
-- `api_common`: a general purpose package with all of my util code for http routers, aws, caching, etc.
-- `handlers`: a package for all of the http handlers and the route registry
-- `model`: a package for all of the data models used throughout the service
-- `*-service`: an isolated package of business logic functions that can be deployed independently, or as a part of a larger service like `handlers`
-- `swaggerui`: a simple swagger ui page that can simplify documentation based on yaml or json openapi files
+```sh
+curl -i http://localhost:8080/health
+```
 
-## Usage
+The server listens on port 8080. It defaults to `ENV=local` and `REGION=us-west-2`.
+Set `ELASTICACHE_ENDPOINT` to enable cache discovery or `WEATHER_API_KEY` to
+log the current Seattle temperature at startup. Both are optional.
 
-### Requirements
+For hot reload with Air, local DynamoDB and Memcached, run `make` with Docker
+Compose installed. Run `make shutdown` to stop the stack.
 
-- [Go](https://golang.org/doc/install)
-- [Docker](https://docs.docker.com/get-docker/)
+## Routes
 
-### Commands
+| Request | Response |
+| --- | --- |
+| `GET /` or `GET /health` | The JSON string `"health"` |
+| `GET /debug/vars` | Go runtime and application variables from `expvar` |
+| `GET /swagger/` | Swagger UI with the embedded OpenAPI specification |
 
-- `make`: run the server locally.  spins up mock services outlined in `docker-compose.yaml`
-  - This starts the server on port 8080
-  - Additional AWS infra can be connected to in `api_common/aws_utils/aws_client.go`
+Register new endpoints in [handlers/route_registry.go](handlers/route_registry.go).
+Use an exact root pattern (`GET /{$}`) to keep unknown paths from matching the
+health check. The mux also accepts HEAD for GET routes and returns 405 for
+unsupported methods on known paths.
 
-## Contributions
+[HTTP middleware](api_common/router/router.go) handles CORS, request logging
+and panic recovery. Handlers have five seconds to respond before the server
+returns HTTP 408 with `"request timeout"`. Pass `r.Context()` to downstream
+operations so they can stop when the request ends.
 
-TODO (rsheikh) - complete this section & add contribution templates
+Swagger files in `swaggerui/` are embedded at build time. Rebuild the binary
+after editing them. The server drains active requests for up to ten seconds
+on SIGINT or SIGTERM.
+
+## Checks
+
+```sh
+go test -race ./...
+go vet ./...
+```
 
 ## License
 ```text

@@ -1,84 +1,71 @@
+// Package router provides HTTP middleware shared by Workbench endpoints.
 package router
 
 import (
+	"context"
+	"log/slog"
 	"net/http"
-	"os"
+	"runtime/debug"
 	"time"
-
-	"github.com/gin-contrib/cors"
-	"github.com/gin-gonic/gin"
-	timeout "github.com/s-wijaya/gin-timeout"
-
-	"github.com/sheikhrachel/workbench/api_common/call"
-	"github.com/sheikhrachel/workbench/api_common/utils/errutil"
 )
 
-const (
-	timeoutVal        = 5 * time.Second
-	errRequestTimeout = "request timeout"
-)
+const requestTimeout = 5 * time.Second
 
-var (
-	corsConfig = cors.Config{
-		AllowOrigins:     []string{"*"},
-		AllowMethods:     []string{"GET", "POST", "PUT", "DELETE"},
-		AllowHeaders:     []string{"*"},
-		ExposeHeaders:    []string{"Content-Length"},
-		AllowCredentials: false,
+// WithMiddleware adds request logging, recovery, CORS and a request deadline.
+func WithMiddleware(next http.Handler) http.Handler {
+	timed := http.TimeoutHandler(next, requestTimeout, `"request timeout"`)
+	handler := withCORS(timed)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		// Share the deadline with responseWriter so it can identify timeouts.
+		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
+		defer cancel()
+		response := &responseWriter{ResponseWriter: w, ctx: ctx, status: http.StatusOK}
+		defer func() {
+			if p := recover(); p != nil {
+				if p == http.ErrAbortHandler {
+					panic(p)
+				}
+				slog.Error("handler panic", "panic", p, "stack", string(debug.Stack()))
+				http.Error(response, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+			}
+			slog.Info("request", "method", r.Method, "path", r.URL.Path,
+				"status", response.status, "duration", time.Since(start))
+		}()
+		handler.ServeHTTP(response, r.WithContext(ctx))
+	})
+}
+
+type responseWriter struct {
+	http.ResponseWriter
+	ctx    context.Context
+	status int
+}
+
+func (w *responseWriter) WriteHeader(status int) {
+	// TimeoutHandler emits 503. Keep the API's JSON 408 for expired requests
+	// while leaving a handler's own 503 response intact.
+	if status == http.StatusServiceUnavailable && w.ctx.Err() == context.DeadlineExceeded {
+		status = http.StatusRequestTimeout
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	}
-)
-
-// InitCall is a function that will set up the call context for the application using
-// the ENV and REGION environment variables
-func InitCall() (cc call.Call) {
-	// set the env
-	appEnv := os.Getenv("ENV")
-	if appEnv == "" {
-		appEnv = "local"
-		os.Setenv("ELASTICACHE_ENDPOINT", "localhost:11211")
-		defer os.Unsetenv("ELASTICACHE_ENDPOINT")
-	}
-	// set the region
-	appRegion := os.Getenv("REGION")
-	if appRegion == "" {
-		appRegion = "us-west-2"
-	}
-	// setting up the call context
-	// - this is a custom package that will help us create distributed traces
-	return call.New(appEnv, appRegion)
+	w.status = status
+	w.ResponseWriter.WriteHeader(status)
 }
 
-// CreateRouterWithMiddleware is a function that will create a new gin router
-// and set up the general middleware that we need for the application
-func CreateRouterWithMiddleware() (router *gin.Engine) {
-	// setting the gin router to release mode
-	// - this will disable the debug mode, which has overtly verbose console
-	//   logging that we don't need in deployed instances
-	gin.SetMode(gin.ReleaseMode)
-	router = gin.Default()
-	// setting up the cors middleware
-	// - this is a custom middleware that will set the cors headers
-	SetCorsOnRouter(router)
-	// setting up the timeout middleware
-	// - this is a custom middleware that will time out incoming requests
-	//   if it takes longer than 40 seconds
-	SetupTimeoutMiddleware(router)
-	return router
-}
-
-// StartRouter starts the router on port 8080
-func StartRouter(r *gin.Engine, cc call.Call) {
-	cc.InfoF("router starting on 8080, env: %s", cc.Env)
-	err := r.Run("0.0.0.0:8080")
-	errutil.HandleError(cc, err)
-}
-
-// SetCorsOnRouter sets up the cors configuration on the router
-func SetCorsOnRouter(r *gin.Engine) {
-	r.Use(cors.New(corsConfig))
-}
-
-// SetupTimeoutMiddleware sets up the timeout middleware functionality on the router
-func SetupTimeoutMiddleware(r *gin.Engine) {
-	r.Use(timeout.TimeoutHandler(timeoutVal, http.StatusRequestTimeout, errRequestTimeout))
+func withCORS(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := r.Header.Get("Origin")
+		if origin != "" && origin != "http://"+r.Host && origin != "https://"+r.Host {
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+			if r.Method == http.MethodOptions {
+				w.Header().Set("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE")
+				w.Header().Set("Access-Control-Allow-Headers", "*")
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			w.Header().Set("Access-Control-Expose-Headers", "Content-Length")
+		}
+		next.ServeHTTP(w, r)
+	})
 }

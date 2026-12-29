@@ -1,6 +1,7 @@
 package workbench_service
 
 import (
+	"os"
 	"time"
 
 	"github.com/integralist/go-elasticache/elasticache"
@@ -20,24 +21,26 @@ func New(cc call.Call, awsClient *aws.AWSClient) *WorkbenchService {
 	return service
 }
 
-const (
-	itemTTL int32 = 300
-)
-
-// setupMemcached sets up the memcached client by reading the ELASTICACHE_ENDPOINT environment variable
+// setupMemcached bounds startup time even if ElastiCache discovery is slow.
 func (s *WorkbenchService) setupMemcached(cc call.Call) {
-	var err error
-	done := make(chan bool)
+	if os.Getenv("ELASTICACHE_ENDPOINT") == "" {
+		return
+	}
+
+	// Discovery can finish after the timeout. Only the caller updates the service.
+	ready := make(chan *elasticache.Client, 1)
 	go func() {
-		s.memcachedClient, err = elasticache.New()
-		done <- true
-	}()
-	select {
-	case <-done:
+		client, err := elasticache.New()
 		if err != nil {
+			cc.InfoF("Memcached unavailable: %v", err)
+			ready <- nil
 			return
 		}
-		cc.InfoF("Successfully set up memcached client")
+		ready <- client
+	}()
+	select {
+	case s.memcachedClient = <-ready:
 	case <-time.After(3 * time.Second):
+		cc.InfoF("Memcached discovery timed out")
 	}
 }
