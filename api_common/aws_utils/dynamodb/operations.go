@@ -15,7 +15,7 @@ import (
 )
 
 // PutItemInTable handles adding an item to dynamo
-func (s *Service) PutItemInTable(cc call.Call, tableName string, item interface{}, retriesLeft int) (err error) {
+func (s *Service) PutItemInTable(cc call.Call, tableName string, item any, retriesLeft int) (err error) {
 	av, err := dynamodbattribute.MarshalMap(item)
 	if errutil.HandleError(cc, err) {
 		return err
@@ -61,7 +61,7 @@ func (s *Service) GetItemFromTable(
 	cc call.Call,
 	tableName, keyName, keyValue string,
 	key map[string]*dynamodb.AttributeValue,
-	resultInterface interface{},
+	resultInterface any,
 	retriesLeft int,
 ) (err error) {
 	if key == nil {

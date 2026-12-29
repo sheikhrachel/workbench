@@ -7,7 +7,7 @@ import (
 )
 
 type Client interface {
-	PutItemInTable(cc call.Call, tableName string, item interface{}, retriesLeft int) (err error)
+	PutItemInTable(cc call.Call, tableName string, item any, retriesLeft int) (err error)
 	UpdateItemInTable(cc call.Call, tableName, keyName, keyValue, updateExpression, conditionalExpression string, attributeNames map[string]*string, key, attributeValues map[string]*dynamodb.AttributeValue, retriesLeft int) (err error)
-	GetItemFromTable(cc call.Call, tableName, keyName, keyValue string, key map[string]*dynamodb.AttributeValue, resultInterface interface{}, retriesLeft int) (err error)
+	GetItemFromTable(cc call.Call, tableName, keyName, keyValue string, key map[string]*dynamodb.AttributeValue, resultInterface any, retriesLeft int) (err error)
 }
